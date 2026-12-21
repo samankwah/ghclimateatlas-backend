@@ -17,6 +17,7 @@ Run once after `climate_yearly_values.csv.gz` is updated:
 from __future__ import annotations
 
 import csv
+import math
 import gzip
 import io
 import json
@@ -26,6 +27,10 @@ from pathlib import Path
 BACKEND_ROOT = Path(__file__).resolve().parents[1]
 YEARLY_CSV = BACKEND_ROOT / "app" / "data" / "processed" / "climate_yearly_values.csv.gz"
 OUTPUT_DIR = BACKEND_ROOT / "app" / "data" / "processed" / "district_timeseries"
+
+
+def _mean(values: list[float]) -> float:
+    return round(math.fsum(values) / len(values), 4)
 
 
 def _write_json_gzip(path: Path, payload: dict) -> None:
@@ -71,7 +76,9 @@ def build_district_timeseries(yearly_csv: Path, output_dir: Path) -> set[str]:
             point = per_district[district_id][variable][scenario].setdefault(
                 year, {"year": year, "unit": unit}
             )
-            point[percentile] = value
+            # Average repeats: each RCP run carries its own copy of the
+            # historical years (compact_climate_values.py averages them too).
+            point.setdefault(percentile, []).append(value)
 
     print(f"Found {len(per_district)} districts. Writing output...")
 
@@ -91,9 +98,9 @@ def build_district_timeseries(yearly_csv: Path, output_dir: Path) -> set[str]:
                         points.append(
                             {
                                 "year": year,
-                                "p10": p["p10"],
-                                "p50": p["p50"],
-                                "p90": p["p90"],
+                                "p10": _mean(p["p10"]),
+                                "p50": _mean(p["p50"]),
+                                "p90": _mean(p["p90"]),
                                 "unit": p["unit"],
                             }
                         )
