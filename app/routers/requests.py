@@ -7,10 +7,13 @@ import json
 import logging
 import os
 import secrets
+import threading
+import time
+from collections import deque
 from datetime import datetime, timezone
 from pathlib import Path
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, HTTPException, Request
 
 from app.models.schemas import ClimateDataRequest, ClimateDataRequestResponse
 from app.services.email import SMTPConfigurationError, send_data_request_confirmation
@@ -31,6 +34,43 @@ def _requests_path() -> Path:
     return Path(os.getenv("CLIMATE_REQUESTS_PATH", str(DEFAULT_REQUESTS_PATH)))
 
 
+# Each accepted request sends an email from the GMet account to an address the
+# caller chooses, so cap how often one client can do it. The window is kept per
+# process; with N workers a client gets at most N times the limit.
+RATE_LIMIT_MAX = int(os.getenv("CLIMATE_REQUESTS_RATE_LIMIT", "5"))
+RATE_LIMIT_WINDOW_SECONDS = int(os.getenv("CLIMATE_REQUESTS_RATE_WINDOW_SECONDS", "3600"))
+_recent_by_client: dict[str, deque[float]] = {}
+_rate_lock = threading.Lock()
+
+
+def _client_key(request: Request) -> str:
+    # Behind nginx the socket peer is the proxy; nginx sets X-Real-IP.
+    real_ip = request.headers.get("x-real-ip")
+    if real_ip:
+        return real_ip.strip()
+    forwarded = request.headers.get("x-forwarded-for")
+    if forwarded:
+        return forwarded.split(",")[0].strip()
+    return request.client.host if request.client else "unknown"
+
+
+def _allow_request(client: str, now: float | None = None) -> bool:
+    now = time.monotonic() if now is None else now
+    cutoff = now - RATE_LIMIT_WINDOW_SECONDS
+    with _rate_lock:
+        hits = _recent_by_client.setdefault(client, deque())
+        while hits and hits[0] <= cutoff:
+            hits.popleft()
+        if len(hits) >= RATE_LIMIT_MAX:
+            return False
+        hits.append(now)
+        # Drop idle clients so the table cannot grow without bound.
+        if len(_recent_by_client) > 10_000:
+            for key in [k for k, v in _recent_by_client.items() if not v or v[-1] <= cutoff]:
+                del _recent_by_client[key]
+        return True
+
+
 def _generate_request_id(submitted_at: datetime) -> str:
     date_part = submitted_at.strftime("%Y%m%d")
     random_part = secrets.token_hex(3).upper()
@@ -45,9 +85,27 @@ def _append_request(record: dict) -> None:
 
 
 @router.post("", response_model=ClimateDataRequestResponse)
-async def create_climate_data_request(payload: ClimateDataRequest):
+async def create_climate_data_request(payload: ClimateDataRequest, request: Request):
     submitted_at = datetime.now(timezone.utc)
     request_id = _generate_request_id(submitted_at)
+
+    if payload.website:
+        # A bot filled the hidden field. Answer like a success so it learns
+        # nothing, but store nothing and send no email.
+        logger.info("Dropped climate data request caught by the honeypot")
+        return ClimateDataRequestResponse(
+            request_id=request_id,
+            submitted_at=submitted_at.isoformat(),
+            status="received",
+            email_status="sent",
+            warning=None,
+        )
+
+    if not _allow_request(_client_key(request)):
+        raise HTTPException(
+            status_code=429,
+            detail="Too many requests from this connection. Please try again later.",
+        )
     record = {
         "request_id": request_id,
         "submitted_at": submitted_at.isoformat(),
