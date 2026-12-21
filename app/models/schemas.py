@@ -113,6 +113,28 @@ class DistrictClimate(BaseModel):
     grid_resolution_km: Optional[float] = None
 
 
+class DistrictPeriodSummary(BaseModel):
+    """One period's ensemble spread for a single district"""
+    period: str
+    p10: Optional[float] = None
+    p50: Optional[float] = None
+    p90: Optional[float] = None
+    grid_point_count: Optional[int] = None
+
+
+class DistrictSummary(BaseModel):
+    """Everything the district panel needs for one variable and scenario"""
+    district_id: str
+    district_name: str
+    region: str
+    variable: str
+    variable_name: str
+    scenario: str
+    unit: str
+    grid_resolution_km: float
+    periods: List[DistrictPeriodSummary]
+
+
 class ClimateDataRequest(BaseModel):
     """Operational request for a downloadable climate data package"""
     full_name: str = Field(..., min_length=2, max_length=160)

@@ -560,6 +560,54 @@ def build_real_climate_comparison(
     )
 
 
+SUMMARY_PERIODS = ("baseline", "2030", "2050", "2080")
+
+
+def build_real_district_summary(district_id: str, variable: str, scenario: str) -> dict[str, Any] | None:
+    """p10/p50/p90 for one district in every period, plus its grid-point counts.
+
+    The district panel used to fetch the national table for each period and
+    percentile (12 requests) only to read this district's row out of each one.
+    The values come from build_real_climate_response, the same builder behind
+    /climate/{variable} and /compare, so they match the map exactly.
+    """
+    district = get_real_district(district_id)
+    meta = get_variable_meta(variable)
+    if district is None or meta is None:
+        return None
+
+    unit: str | None = None
+    periods: list[dict[str, Any]] = []
+    for period in SUMMARY_PERIODS:
+        entry: dict[str, Any] = {"period": period}
+        for percentile in sorted(VALID_PERCENTILES):
+            response = build_real_climate_response(variable, period, scenario, percentile)
+            if response is None:
+                entry[percentile] = None
+                continue
+            unit = unit or response.unit
+            value = next((row.value for row in response.data if row.district_id == district_id), None)
+            entry[percentile] = value
+        entry["grid_point_count"] = get_real_grid_point_count(district_id, variable, period, scenario, "p50")
+        periods.append(entry)
+
+    if unit is None:
+        return None
+
+    props = district.get("properties", {})
+    return {
+        "district_id": district_id,
+        "district_name": props.get("name", district_id),
+        "region": props.get("region", "Ghana"),
+        "variable": variable,
+        "variable_name": meta["name"],
+        "scenario": scenario,
+        "unit": unit,
+        "grid_resolution_km": GRID_RESOLUTION_KM,
+        "periods": periods,
+    }
+
+
 def _normalize_timeseries_unit_and_value(variable: str, unit: str, value: float) -> tuple[str, float]:
     if variable == "sea_level_rise" and unit == "cm":
         return "m", round(value / 100, 4)
