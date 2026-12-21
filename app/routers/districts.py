@@ -26,8 +26,10 @@ from app.services.real_climate import (
     get_real_district_feature_collection,
     get_real_map_district_feature_collection,
     get_real_district_list,
+    get_real_regions,
     GRID_RESOLUTION_KM,
     has_real_climate_data,
+    normalize_percentile,
 )
 
 router = APIRouter()
@@ -181,6 +183,10 @@ async def get_regions():
     """
     Get list of all Ghana regions with district counts.
     """
+    real_regions = get_real_regions()
+    if real_regions is not None:
+        return real_regions
+
     return [
         {"name": region, "district_count": len(districts)}
         for region, districts in REGIONS.items()
@@ -195,6 +201,10 @@ async def get_district(district_id: str):
     real_district = get_real_district(district_id)
     if real_district is not None:
         return real_district
+
+    if has_real_climate_data():
+        # With real data loaded, an unknown id is a 404, not a made-up rectangle.
+        raise HTTPException(status_code=404, detail=f"District {district_id} not found")
 
     for region_name, district_list in REGIONS.items():
         for idx, district_name in enumerate(district_list):
@@ -227,6 +237,11 @@ async def get_district_climate(
     """
     Get full climate data for a specific district.
     """
+    try:
+        percentile = normalize_percentile(percentile)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
     real_district = get_real_district(district_id)
     real_climate = build_real_district_climate(district_id)
     grid_point_count = (

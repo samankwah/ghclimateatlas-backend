@@ -15,7 +15,6 @@ from app.caching import DataETagMiddleware
 from app.routers import climate, districts, news, requests
 from app.services.gmet_news import start_refresh_loop, stop_refresh_loop
 from app.services.real_climate import (
-    load_districts_geojson,
     load_map_districts_geojson,
     load_period_values,
     _district_features_by_id,
@@ -35,9 +34,8 @@ async def lifespan(app: FastAPI):
     _period_values_index()  # pre-build the lookup indexes
     _period_values_by_district()
     _supported_variables()
-    load_districts_geojson()
-    _district_features_by_id()
     load_map_districts_geojson()  # served on every map page view
+    _district_features_by_id()
     # Keep the GMet update feed warm in the background. Deliberately not awaited:
     # boot must never block on an external host.
     start_refresh_loop()
@@ -105,7 +103,8 @@ cors_origins = _parse_cors_origins()
 app.add_middleware(
     CORSMiddleware,
     allow_origins=cors_origins,
-    allow_credentials=True,
+    # The API uses no cookies or auth headers.
+    allow_credentials=False,
     allow_methods=["*"],
     allow_headers=["*"],
 )
