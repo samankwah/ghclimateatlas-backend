@@ -10,3 +10,9 @@ app/data/processed/climate_yearly_values.csv
 !app/data/processed/climate_yearly_values.csv.gz
 app/data/raw/
 app/data/cache/
+
+# Climate data requests hold requesters' personal details: never commit them.
+# In production set CLIMATE_REQUESTS_PATH to a path outside the checkout.
+app/data/requests/
+*.log
+*.bak

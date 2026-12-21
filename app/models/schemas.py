@@ -125,6 +125,8 @@ class ClimateDataRequest(BaseModel):
     scenarios: List[str] = Field(..., min_length=1, max_length=24)
     preferred_format: str = Field(..., min_length=2, max_length=80)
     additional_notes: Optional[str] = Field(default=None, max_length=2000)
+    # Honeypot: the form hides this field from people, so only bots fill it in.
+    website: Optional[str] = Field(default=None, max_length=200, exclude=True)
 
     @field_validator("email")
     @classmethod
