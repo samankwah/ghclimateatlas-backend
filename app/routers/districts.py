@@ -12,6 +12,7 @@ from app.models.schemas import (
     DistrictGeoJSON,
     DistrictFeatureCollection,
     DistrictClimate,
+    DistrictSummary,
 )
 from app.data.mock_data import (
     REGIONS,
@@ -19,8 +20,10 @@ from app.data.mock_data import (
     generate_all_districts,
     get_district_climate_data,
 )
+from app.routers.climate import _get_valid_scenarios, _resolve_variable
 from app.services.real_climate import (
     build_real_district_climate,
+    build_real_district_summary,
     get_real_grid_point_count,
     get_real_district,
     get_real_district_feature_collection,
@@ -224,6 +227,31 @@ async def get_district(district_id: str):
                 }
 
     raise HTTPException(status_code=404, detail=f"District {district_id} not found")
+
+
+@router.get("/{district_id}/summary", response_model=DistrictSummary)
+async def get_district_summary(
+    district_id: str,
+    variable: str = Query(..., description="Climate variable ID"),
+    scenario: str = Query("rcp45", description="Emission scenario for the future periods"),
+):
+    """
+    One district's p10/p50/p90 values for the baseline and every future period,
+    with grid-point counts: all the district panel needs in a single request.
+    """
+    if _resolve_variable(variable) is None:
+        raise HTTPException(status_code=404, detail=f"Variable '{variable}' not found")
+    valid_scenarios = [s for s in _get_valid_scenarios(variable) if s != "historical"]
+    if scenario not in valid_scenarios:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Invalid scenario '{scenario}'. Valid scenarios: {valid_scenarios}",
+        )
+
+    summary = build_real_district_summary(district_id, variable, scenario)
+    if summary is None:
+        raise HTTPException(status_code=404, detail=f"No climate data for district {district_id}")
+    return summary
 
 
 @router.get("/{district_id}/climate", response_model=DistrictClimate)
