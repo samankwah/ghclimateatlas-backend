@@ -560,6 +560,51 @@ def build_real_climate_comparison(
     )
 
 
+HEADLINE_PERIOD = "2080"
+HEADLINE_SCENARIO = "rcp45"
+HEADLINE_SEA_LEVEL_SCENARIOS = ("ssp126", "ssp585")
+
+
+def build_headline_figures() -> dict[str, Any] | None:
+    """National headline figures for the home page, from the same data as the map.
+
+    Temperature and rainfall: the mean district change by 2081-2100 under medium
+    emissions (RCP4.5, ensemble median). Sea level: the range of coastal-district
+    medians by 2081-2100, from low (SSP1-2.6) to high (SSP5-8.5) emissions.
+    """
+    temperature = build_real_climate_comparison("annual_mean_temp", HEADLINE_PERIOD, HEADLINE_SCENARIO, "p50")
+    rainfall = build_real_climate_comparison("annual_precipitation", HEADLINE_PERIOD, HEADLINE_SCENARIO, "p50")
+    low, high = (
+        build_real_climate_response("sea_level_rise", HEADLINE_PERIOD, scenario, "p50")
+        for scenario in HEADLINE_SEA_LEVEL_SCENARIOS
+    )
+    if temperature is None or rainfall is None or low is None or high is None:
+        return None
+
+    def mean(values: list[float]) -> float:
+        return sum(values) / len(values)
+
+    return {
+        "period": HEADLINE_PERIOD,
+        "temperature_change": {
+            "value": round(mean([row.change for row in temperature.data]), 2),
+            "unit": temperature.unit,
+            "scenario": HEADLINE_SCENARIO,
+        },
+        "rainfall_change_percent": {
+            "value": round(mean([row.change_percent for row in rainfall.data]), 2),
+            "unit": "%",
+            "scenario": HEADLINE_SCENARIO,
+        },
+        "sea_level_rise": {
+            "low": round(min(row.value for row in low.data), 2),
+            "high": round(max(row.value for row in high.data), 2),
+            "unit": high.unit,
+            "scenarios": list(HEADLINE_SEA_LEVEL_SCENARIOS),
+        },
+    }
+
+
 SUMMARY_PERIODS = ("baseline", "2030", "2050", "2080")
 
 

@@ -17,6 +17,7 @@ from app.services.real_climate import (
     build_real_climate_comparison,
     build_real_climate_response,
     build_real_climate_timeseries,
+    build_headline_figures,
     get_supported_variables,
     has_real_climate_data,
     normalize_percentile,
@@ -70,6 +71,19 @@ async def get_climate_variables():
     Get list of all available climate variables with metadata.
     """
     return _get_available_variables()
+
+
+@router.get("/headlines")
+async def get_headline_figures():
+    """
+    National headline figures for the home page (end of century):
+    temperature and rainfall change under medium emissions, and the sea-level
+    range from low to high emissions. Computed from the same data as the map.
+    """
+    figures = build_headline_figures()
+    if figures is None:
+        raise _data_unavailable("Headline figures are unavailable.")
+    return figures
 
 
 @router.get("/variables/{variable_id}", response_model=ClimateVariable)
