@@ -9,7 +9,7 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Any
 
-from app.data.mock_data import CLIMATE_VARIABLES, generate_district_id
+from app.data.variables import CLIMATE_VARIABLES, generate_district_id
 from app.models.schemas import ClimateComparisonResponse, ClimateResponse, ClimateTimeSeriesResponse
 
 DEFAULT_PROCESSED_DIR = Path(__file__).resolve().parents[1] / "data" / "processed"
