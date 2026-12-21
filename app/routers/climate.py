@@ -33,6 +33,14 @@ from app.services.real_climate import (
 router = APIRouter()
 
 VALID_PERIODS = ["baseline", "2030", "2050", "2080"]
+
+
+def _percentile_or_400(percentile: str) -> str:
+    """Normalize a percentile query value, answering 400 instead of 500 when it is invalid."""
+    try:
+        return normalize_percentile(percentile)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
 RCP_SCENARIOS = ["historical", "rcp26", "rcp45", "rcp85"]
 SEA_LEVEL_SCENARIOS = ["historical", "ssp126", "ssp245", "ssp585"]
 
@@ -116,7 +124,7 @@ async def get_climate_data(
             detail=f"Invalid scenario '{scenario}'. Valid scenarios: {valid_scenarios}"
         )
 
-    normalized_percentile = normalize_percentile(percentile)
+    normalized_percentile = _percentile_or_400(percentile)
 
     # Handle baseline period
     if period == "baseline":
@@ -158,8 +166,8 @@ async def get_climate_data(
             ))
 
     # Fill in districts from real GeoJSON that aren't in mock REGIONS
-    from app.services.real_climate import load_districts_geojson
-    geojson = load_districts_geojson()
+    from app.services.real_climate import load_map_districts_geojson
+    geojson = load_map_districts_geojson()
     if geojson:
         mock_ids = {d.district_id for d in data}
         fallback_baseline = REGIONAL_BASELINES.get("Greater Accra")
@@ -228,7 +236,7 @@ async def compare_climate_data(
             detail=f"Invalid scenario '{scenario}'. Valid scenarios: {valid_comparison_scenarios}"
         )
 
-    normalized_percentile = normalize_percentile(percentile)
+    normalized_percentile = _percentile_or_400(percentile)
 
     real_response = build_real_climate_comparison(variable, period, scenario, normalized_percentile)
     if real_response is not None:
@@ -272,8 +280,8 @@ async def compare_climate_data(
             ))
 
     # Fill in districts from real GeoJSON that aren't in mock REGIONS
-    from app.services.real_climate import load_districts_geojson
-    geojson = load_districts_geojson()
+    from app.services.real_climate import load_map_districts_geojson
+    geojson = load_map_districts_geojson()
     if geojson:
         mock_ids = {d.district_id for d in data}
         fallback_baseline = REGIONAL_BASELINES.get("Greater Accra")
