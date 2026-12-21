@@ -474,6 +474,16 @@ def process_period_file(
     return rows
 
 
+def _average_repeats(frame: pd.DataFrame, key_columns: list[str]) -> pd.DataFrame:
+    """Collapse rows sharing key_columns to their mean value, rounded to 3 dp.
+
+    Values are float32 model output; 3 decimals is below what the API serves.
+    """
+    first = frame.drop_duplicates(key_columns).drop(columns="value")
+    means = frame.groupby(key_columns, sort=False)["value"].mean().round(3).reset_index()
+    return first.merge(means, on=key_columns, how="left")[list(frame.columns)]
+
+
 def process_yearly_file(
     source: SourceFile,
     districts: gpd.GeoDataFrame,
@@ -734,12 +744,16 @@ def main() -> None:
 
     period_frame = pd.DataFrame(period_rows)
     if not period_frame.empty:
+        period_frame = _average_repeats(period_frame, ["district_id", "variable", "period", "scenario", "percentile"])
         period_frame = period_frame.sort_values(
             ["variable", "scenario", "period", "percentile", "region", "district_name"]
         )
 
     yearly_frame = pd.DataFrame(yearly_rows)
     if not yearly_frame.empty:
+        # Every RCP file repeats the historical years with its own values:
+        # store their mean once (the API averages repeats the same way).
+        yearly_frame = _average_repeats(yearly_frame, ["district_id", "variable", "year", "scenario", "percentile"])
         yearly_frame = yearly_frame.sort_values(
             ["variable", "scenario", "year", "percentile", "region", "district_name"]
         )
