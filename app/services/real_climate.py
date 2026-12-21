@@ -386,7 +386,9 @@ def get_supported_yearly_variables() -> set[str]:
 
 
 def get_real_district_feature_collection(region: str | None = None) -> dict[str, Any] | None:
-    payload = load_districts_geojson()
+    # The full-resolution file is ~27 MB and nothing needs that detail over the
+    # API; the simplified map file has the same districts and properties.
+    payload = load_map_districts_geojson()
     if payload is None:
         return None
 
@@ -419,7 +421,7 @@ def get_real_map_district_feature_collection(region: str | None = None) -> dict[
 
 @lru_cache(maxsize=1)
 def _district_features_by_id() -> dict[str, dict[str, Any]] | None:
-    payload = load_districts_geojson()
+    payload = load_map_districts_geojson()
     if payload is None:
         return None
 
@@ -435,6 +437,18 @@ def get_real_district(district_id: str) -> dict[str, Any] | None:
     if features is None:
         return None
     return features.get(district_id)
+
+
+def get_real_regions() -> list[dict[str, Any]] | None:
+    districts = get_real_district_list()
+    if districts is None:
+        return None
+    counts: dict[str, int] = {}
+    for district in districts:
+        region = district.get("region")
+        if region:
+            counts[region] = counts.get(region, 0) + 1
+    return [{"name": name, "district_count": count} for name, count in sorted(counts.items())]
 
 
 def get_real_district_list(region: str | None = None) -> list[dict[str, Any]] | None:
@@ -555,7 +569,12 @@ def _normalize_timeseries_unit_and_value(variable: str, unit: str, value: float)
 @lru_cache(maxsize=64)
 def _load_district_timeseries_file(district_id: str) -> dict[str, Any] | None:
     """Load a single district's precomputed timeseries JSON (gzipped)."""
-    path = DEFAULT_DISTRICT_TIMESERIES_DIR / f"{district_id}.json.gz"
+    # district_id comes from the query string: only read files for known districts,
+    # so it can never point the path elsewhere.
+    known = _district_features_by_id()
+    if known is not None and district_id not in known:
+        return None
+    path = get_processed_dir() / DEFAULT_DISTRICT_TIMESERIES_DIR.name / f"{district_id}.json.gz"
     if not path.exists():
         return None
     with gzip.open(path, "rt", encoding="utf-8") as handle:
