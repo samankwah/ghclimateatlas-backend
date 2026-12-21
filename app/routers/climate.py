@@ -9,18 +9,10 @@ from fastapi import APIRouter, HTTPException, Query
 from app.models.schemas import (
     ClimateVariable,
     ClimateResponse,
-    ClimateValue,
     ClimateComparisonResponse,
-    ClimateComparison,
     ClimateTimeSeriesResponse,
 )
-from app.data.mock_data import (
-    CLIMATE_VARIABLES,
-    REGIONS,
-    REGIONAL_BASELINES,
-    generate_district_id,
-    get_mock_variable_value,
-)
+from app.data.variables import CLIMATE_VARIABLES
 from app.services.real_climate import (
     build_real_climate_comparison,
     build_real_climate_response,
@@ -33,6 +25,13 @@ from app.services.real_climate import (
 router = APIRouter()
 
 VALID_PERIODS = ["baseline", "2030", "2050", "2080"]
+
+
+def _data_unavailable(detail: str) -> HTTPException:
+    """404 when the data set is loaded but lacks this slice; 503 when nothing is loaded."""
+    if not has_real_climate_data():
+        return HTTPException(status_code=503, detail="Climate data is not loaded on this server.")
+    return HTTPException(status_code=404, detail=detail)
 
 
 def _percentile_or_400(percentile: str) -> str:
@@ -134,65 +133,9 @@ async def get_climate_data(
     if real_response is not None:
         return real_response
 
-    if has_real_climate_data():
-        raise HTTPException(
-            status_code=404,
-            detail=(
-                f"Real climate data is unavailable for variable='{variable}', "
-                f"period='{period}', scenario='{scenario}', percentile='{normalized_percentile}'."
-            ),
-        )
-
-    # Generate climate values for all districts
-    data = []
-    for region_name, district_list in REGIONS.items():
-        baseline_values = REGIONAL_BASELINES.get(region_name, REGIONAL_BASELINES["Greater Accra"])
-
-        for district_name in district_list:
-            district_id = generate_district_id(region_name, district_name)
-
-            # Add small random variation per district (±5%)
-            import hashlib
-            hash_val = int(hashlib.md5(district_id.encode()).hexdigest()[:8], 16)
-            variation = ((hash_val % 100) - 50) / 1000  # -5% to +5%
-
-            value = get_mock_variable_value(baseline_values, variable, scenario, period, region_name, district_name)
-            value = round(value * (1 + variation), 1)
-
-            data.append(ClimateValue(
-                district_id=district_id,
-                district_name=district_name,
-                value=value,
-            ))
-
-    # Fill in districts from real GeoJSON that aren't in mock REGIONS
-    from app.services.real_climate import load_map_districts_geojson
-    geojson = load_map_districts_geojson()
-    if geojson:
-        mock_ids = {d.district_id for d in data}
-        fallback_baseline = REGIONAL_BASELINES.get("Greater Accra")
-        for feature in geojson.get("features", []):
-            props = feature.get("properties", {})
-            fid = props.get("id")
-            if fid and fid not in mock_ids:
-                region_name = props.get("region", "Greater Accra")
-                district_name = props.get("name", fid)
-                baseline_values = REGIONAL_BASELINES.get(region_name, fallback_baseline)
-                value = get_mock_variable_value(baseline_values, variable, scenario, period, region_name, district_name)
-                import hashlib
-                hash_val = int(hashlib.md5(fid.encode()).hexdigest()[:8], 16)
-                variation = ((hash_val % 100) - 50) / 1000
-                value = round(value * (1 + variation), 1)
-                data.append(ClimateValue(district_id=fid, district_name=district_name, value=value))
-
-    return ClimateResponse(
-        variable=variable,
-        variable_name=var_info["name"],
-        period=period,
-        scenario=scenario if period != "baseline" else "historical",
-        unit=var_info["unit"],
-        percentile=normalized_percentile,
-        data=data,
+    raise _data_unavailable(
+        f"Real climate data is unavailable for variable='{variable}', "
+        f"period='{period}', scenario='{scenario}', percentile='{normalized_percentile}'."
     )
 
 
@@ -242,84 +185,9 @@ async def compare_climate_data(
     if real_response is not None:
         return real_response
 
-    if has_real_climate_data():
-        raise HTTPException(
-            status_code=404,
-            detail=(
-                f"Real climate comparison data is unavailable for variable='{variable}', "
-                f"period='{period}', scenario='{scenario}', percentile='{normalized_percentile}'."
-            ),
-        )
-
-    # Generate comparison data
-    data = []
-    for region_name, district_list in REGIONS.items():
-        baseline_values = REGIONAL_BASELINES.get(region_name, REGIONAL_BASELINES["Greater Accra"])
-
-        for district_name in district_list:
-            district_id = generate_district_id(region_name, district_name)
-
-            # Add small variation
-            import hashlib
-            hash_val = int(hashlib.md5(district_id.encode()).hexdigest()[:8], 16)
-            variation = ((hash_val % 100) - 50) / 1000
-
-            baseline = round(get_mock_variable_value(baseline_values, variable, "historical", "baseline", region_name, district_name) * (1 + variation), 1)
-            future = round(get_mock_variable_value(baseline_values, variable, scenario, period, region_name, district_name) * (1 + variation), 1)
-
-            change = round(future - baseline, 1)
-            change_percent = round((change / baseline) * 100, 1) if baseline != 0 else 0
-
-            data.append(ClimateComparison(
-                district_id=district_id,
-                district_name=district_name,
-                baseline=baseline,
-                future=future,
-                change=change,
-                change_percent=change_percent,
-            ))
-
-    # Fill in districts from real GeoJSON that aren't in mock REGIONS
-    from app.services.real_climate import load_map_districts_geojson
-    geojson = load_map_districts_geojson()
-    if geojson:
-        mock_ids = {d.district_id for d in data}
-        fallback_baseline = REGIONAL_BASELINES.get("Greater Accra")
-        for feature in geojson.get("features", []):
-            props = feature.get("properties", {})
-            fid = props.get("id")
-            if fid and fid not in mock_ids:
-                region_name = props.get("region", "Greater Accra")
-                district_name = props.get("name", fid)
-                baseline_values = REGIONAL_BASELINES.get(region_name, fallback_baseline)
-
-                import hashlib
-                hash_val = int(hashlib.md5(fid.encode()).hexdigest()[:8], 16)
-                variation = ((hash_val % 100) - 50) / 1000
-
-                baseline_val = round(get_mock_variable_value(baseline_values, variable, "historical", "baseline", region_name, district_name) * (1 + variation), 1)
-                future_val = round(get_mock_variable_value(baseline_values, variable, scenario, period, region_name, district_name) * (1 + variation), 1)
-
-                change = round(future_val - baseline_val, 1)
-                change_percent = round((change / baseline_val) * 100, 1) if baseline_val != 0 else 0
-
-                data.append(ClimateComparison(
-                    district_id=fid,
-                    district_name=district_name,
-                    baseline=baseline_val,
-                    future=future_val,
-                    change=change,
-                    change_percent=change_percent,
-                ))
-
-    return ClimateComparisonResponse(
-        variable=variable,
-        variable_name=var_info["name"],
-        period=period,
-        scenario=scenario,
-        unit=var_info["unit"],
-        percentile=normalized_percentile,
-        data=data,
+    raise _data_unavailable(
+        f"Real climate comparison data is unavailable for variable='{variable}', "
+        f"period='{period}', scenario='{scenario}', percentile='{normalized_percentile}'."
     )
 
 
@@ -346,12 +214,9 @@ async def get_climate_timeseries(
     if real_response is not None:
         return real_response
 
-    raise HTTPException(
-        status_code=404,
-        detail=(
-            f"Yearly climate time series is unavailable for variable='{variable}', "
-            f"district_id='{district_id}', scenario='{scenario}'."
-        ),
+    raise _data_unavailable(
+        f"Yearly climate time series is unavailable for variable='{variable}', "
+        f"district_id='{district_id}', scenario='{scenario}'."
     )
 
 
